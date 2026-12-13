@@ -3,10 +3,16 @@ import argparse
 from src.models.repositories.connection import get_connection, release_connection
 from src.services.processing.jd_parser import split_jd_units
 from src.services.processing.jd_chunker import chunk_jd_text
+from src.models.repositories.connection import (
+    get_connection,
+    release_connection,
+    init_database,
+)
 
 CORE_JD_CATEGORIES = {"REQUIREMENT", "RESPONSIBILITY"}
 
 def inspect_jd(job_id: int):
+    init_database()
     conn = get_connection()
     try:
         with conn.cursor() as cur:

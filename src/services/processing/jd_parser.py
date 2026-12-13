@@ -1,7 +1,6 @@
 import re
 from dataclasses import dataclass
 
-from src.utils.text_cleaner import clean_job_description
 from src.services.processing.jd_classifier import JDCategory, classify_heading, EXACT_KEYWORDS
 
 @dataclass
@@ -81,9 +80,9 @@ def _split_sentences(text: str) -> list[str]:
     ]
 
 def split_jd_units(text: str) -> list[TextUnit]:
-    text = clean_job_description(text)
+    text = text or ""
 
-    if not text:
+    if not text.strip():
         return []
 
     text = text.replace("\r\n", "\n").replace("\r", "\n")

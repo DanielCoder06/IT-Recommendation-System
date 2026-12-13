@@ -2,12 +2,12 @@ from pathlib import Path
 import numpy as np
 import logging
 
-from src.models.repositories.chunk_repository import get_chunks_for_jobs
+
 from src.models.repositories.job_repository import get_matchable_jobs
 from src.config import settings
 from src.services.matching.chunk_job_scorer import calculate_job_score
-from src.services.embeddings.chunk_similarity_matcher import encode_chunks
-from src.services.matching.chunk_indexer import _RAM_EMBEDDING_CACHE, index_job_chunks
+from src.services.embeddings.embedding_model import encode_texts
+from src.services.matching.chunk_indexer import get_jd_embeddings_for_jobs
 from src.services.processing.cv_chunker import MATCHING_SECTIONS, structure_chunk
 from src.services.processing.cv_structure import read_pdf_lines, split_sections
 from src.services.processing.job_filter import is_senior_job
@@ -33,32 +33,6 @@ _semantic_chunker = SemanticChunker(
 class CVContentError(ValueError):
     """Ngoại lệ khi CV không có nội dung ở các mục cốt lõi."""
     pass
-
-
-def _get_jd_embeddings_for_jobs(jobs: list[dict]) -> dict[int, list[dict]]:
-    """
-    Lấy danh sách các chunk (gồm embedding numpy vector và text) cho các jobs.
-    Ưu tiên lấy từ cache RAM, nếu thiếu lấy từ database theo batch.
-    """
-    job_ids = [j["id"] for j in jobs if j.get("id")]
-    missing_ids = [jid for jid in job_ids if jid not in _RAM_EMBEDDING_CACHE]
-
-    if missing_ids:
-        db_chunks_map = get_chunks_for_jobs(
-            missing_ids,
-            categories=("REQUIREMENT", "RESPONSIBILITY"),
-        )
-        for jid in missing_ids:
-            chunks = db_chunks_map.get(jid, [])
-            if not chunks:
-                job_dict = next((j for j in jobs if j.get("id") == jid), None)
-                if job_dict and job_dict.get("description"):
-                    index_job_chunks(jid, job_dict["description"])
-                    chunks = get_chunks_for_jobs([jid]).get(jid, [])
-            _RAM_EMBEDDING_CACHE[jid] = chunks
-
-    return {jid: _RAM_EMBEDDING_CACHE.get(jid, []) for jid in job_ids}
-
 
 def recommend_jobs_for_cv(
     pdf_path: str | Path,
@@ -97,7 +71,7 @@ def recommend_jobs_for_cv(
         )
 
     # Encode vector cho tất cả CV chunks
-    cv_embeddings = encode_chunks(cv_chunks_text)
+    cv_embeddings = encode_texts(cv_chunks_text)
 
     # 2. Lấy các job có thể match từ database
     now = utc_now()
@@ -110,8 +84,8 @@ def recommend_jobs_for_cv(
         return []
 
     # 3. Lấy pre-computed embeddings từ DB / RAM Cache
-    jd_embeddings_map = _get_jd_embeddings_for_jobs(jobs)
-
+    jd_embeddings_map = get_jd_embeddings_for_jobs(jobs)
+    
     # 4. Tính điểm từng job
     results = []
     for job in jobs:
@@ -132,7 +106,7 @@ def recommend_jobs_for_cv(
 
         chunk_matches = [{"similarity": float(sim)} for sim in best_similarities]
 
-        score = calculate_job_score(chunk_matches, top_k=settings.SCORE_TOP_K_REQS)
+        score = calculate_job_score(chunk_matches, top_k=settings.SCORE_TOP_K_CORE_CHUNKS)
         
         # Tính tuổi job và áp dụng hệ số giảm điểm
         age_days = job_age_days(

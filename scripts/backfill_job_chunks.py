@@ -6,7 +6,11 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from src.models.repositories.connection import get_connection, release_connection, init_database
+from src.models.repositories.connection import (
+    get_connection,
+    release_connection,
+    init_database,
+)
 from src.services.matching.chunk_indexer import index_job_chunks
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")

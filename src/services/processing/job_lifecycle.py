@@ -1,4 +1,5 @@
 """Pure logic: trạng thái job, tuổi, recency decay. Không truy cập DB."""
+from src.config import settings
 from datetime import datetime, timezone
 from typing import Any
 
@@ -69,8 +70,8 @@ def next_status(
     posted_date: datetime | None,
     created_at: datetime | None,
     now: datetime,
-    missing_grace_days: int = MISSING_GRACE_DAYS,
-    expire_after_days: int = EXPIRE_AFTER_DAYS,
+    missing_grace_days: int = settings.MISSING_GRACE_DAYS,
+    expire_after_days: int = settings.EXPIRE_AFTER_DAYS,
 ) -> str:
     age_days = job_age_days(posted_date, created_at, now)
     too_old = age_days is not None and age_days > expire_after_days
@@ -96,7 +97,7 @@ def is_matchable(
     created_at: datetime | None,
     last_seen_at: datetime | None,
     now: datetime,
-    recency_days: int = MATCH_RECENCY_DAYS,
+    recency_days: int = settings.MATCH_RECENCY_DAYS,
 ) -> bool:
     if status != STATUS_ACTIVE:
         return False
@@ -111,8 +112,8 @@ def is_matchable(
 
 def recency_multiplier(
     age_days: float | None,
-    recency_days: int = MATCH_RECENCY_DAYS,
-    floor: float = RECENCY_SCORE_FLOOR,
+    recency_days: int = settings.MATCH_RECENCY_DAYS,
+    floor: float = settings.RECENCY_SCORE_FLOOR,
 ) -> float:
     if age_days is None or recency_days <= 0:
         return 1.0

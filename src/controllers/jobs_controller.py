@@ -46,31 +46,86 @@ def get_jobs(page: int = 1, limit: int = settings.PAGE_SIZE, status: str = "acti
 def _background_job_update_worker():
     from src.services.sources.job_sources import fetch_all_jobs
     from src.services.processing.job_filter import filter_it_jobs
-    from src.models.repositories.job_repository import upsert_job, count_jobs_by_status
+
+    from src.models.repositories.job_repository import (
+        upsert_job,
+        count_jobs_by_status,
+        refresh_job_lifecycle,
+    )
+
     from src.services.matching.chunk_indexer import index_job_chunks
 
     try:
+        # 1. Thu thập dữ liệu từ tất cả nguồn
         raw_jobs, failed_sources = fetch_all_jobs()
+
+        # 2. Lọc các công việc IT
         it_jobs = filter_it_jobs(raw_jobs)
+
         saved = 0
+        seen_job_urls: set[str] = set()
+
+        # 3. Lưu hoặc cập nhật job
         for job in it_jobs:
-            if job.job_url and job.title:
-                job_id = upsert_job(job)
-                index_job_chunks(job_id, job.description)
-                saved += 1
-        
+            if not job.job_url or not job.title:
+                continue
+
+            job_id = upsert_job(job)
+
+            # Chỉ đánh dấu đã nhìn thấy sau khi upsert thành công.
+            seen_job_urls.add(job.job_url)
+
+            # 4. Cập nhật embedding của JD
+            index_job_chunks(
+                job_id,
+                job.description,
+            )
+
+            saved += 1
+
+        # 5. Cập nhật vòng đời job
+        lifecycle_counts = refresh_job_lifecycle(
+            seen_job_urls=seen_job_urls,
+            failed_sources=failed_sources,
+            missing_grace_days=settings.MISSING_GRACE_DAYS,
+            expire_after_days=settings.EXPIRE_AFTER_DAYS,
+        )
+
+        # 6. Thống kê trạng thái hiện tại
         totals = count_jobs_by_status()
-        _update_status["last_result"] = {"active_jobs": totals.get("active", 0), "saved_jobs": saved}
+
+        _update_status["last_result"] = {
+            "active_jobs": totals.get("active", 0),
+            "saved_jobs": saved,
+            "closed_jobs": lifecycle_counts.get("closed", 0),
+            "expired_jobs": lifecycle_counts.get("expired", 0),
+            "unchanged_jobs": lifecycle_counts.get("unchanged", 0),
+            "failed_sources": sorted(failed_sources),
+        }
+
         _update_status["last_error"] = None
+
+        logger.info(
+            "Crawl hoàn tất: saved=%d, active=%d, closed=%d, expired=%d, failed_sources=%s",
+            saved,
+            totals.get("active", 0),
+            lifecycle_counts.get("closed", 0),
+            lifecycle_counts.get("expired", 0),
+            sorted(failed_sources),
+        )
+
     except Exception as exc:
         logger.exception("Lỗi cập nhật jobs")
         _update_status["last_error"] = str(exc)
+
     finally:
         _update_status["is_running"] = False
         _update_status["last_run"] = datetime.now(timezone.utc).isoformat()
+
         if _update_lock.locked():
             _update_lock.release()
-
+            
+            
 @router.post("/api/jobs/update")
 def update_jobs_from_sources(background_tasks: BackgroundTasks, authorization: str | None = Header(None)):
     if settings.UPDATE_TOKEN:

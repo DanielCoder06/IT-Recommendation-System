@@ -1,4 +1,5 @@
 """CRUD jobs + lifecycle refresh."""
+from src.config import settings
 from datetime import datetime, timezone
 
 from psycopg2.extras import execute_batch
@@ -9,8 +10,8 @@ from src.models.repositories.connection import (
     get_db_context,
     release_connection,
 )
+
 from src.services.processing.job_lifecycle import (
-    MATCH_RECENCY_DAYS,
     is_matchable,
     next_status,
     parse_datetime,
@@ -140,12 +141,17 @@ def get_all_jobs(
 
 
 def get_matchable_jobs(
-    recency_days: int = MATCH_RECENCY_DAYS,
+    recency_days: int | None = None,
     now: datetime | None = None,
 ) -> list[dict]:
+    if recency_days is None:
+        recency_days = settings.MATCH_RECENCY_DAYS
+
     now = now or utc_now()
+
     jobs = get_all_jobs()
     matchable: list[dict] = []
+
     for job in jobs:
         if is_matchable(
             status=job.get("status"),
@@ -156,6 +162,7 @@ def get_matchable_jobs(
             recency_days=recency_days,
         ):
             matchable.append(job)
+
     return matchable
 
 
@@ -163,23 +170,58 @@ def refresh_job_lifecycle(
     seen_job_urls: set[str],
     now: datetime | None = None,
     failed_sources: set[str] | None = None,
+    missing_grace_days: int | None = None,
+    expire_after_days: int | None = None,
 ) -> dict[str, int]:
     now = now or utc_now()
-    now_iso = now.isoformat()
-    failed_sources = {s.lower() for s in (failed_sources or set())}
 
-    counts = {"closed": 0, "expired": 0, "active": 0, "unchanged": 0}
+    if missing_grace_days is None:
+        missing_grace_days = settings.MISSING_GRACE_DAYS
+
+    if expire_after_days is None:
+        expire_after_days = settings.EXPIRE_AFTER_DAYS
+
+    seen_job_urls = {
+        url for url in seen_job_urls if url
+    }
+
+    failed_sources = {
+        source.lower()
+        for source in (failed_sources or set())
+    }
+
+    counts = {
+        "closed": 0,
+        "expired": 0,
+        "active": 0,
+        "unchanged": 0,
+    }
+
+    now_iso = now.isoformat()
 
     with get_db_context() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, source, job_url, status, last_seen_at, posted_date, created_at FROM jobs;"
+                """
+                SELECT
+                    id,
+                    source,
+                    job_url,
+                    status,
+                    last_seen_at,
+                    posted_date,
+                    created_at
+                FROM jobs;
+                """
             )
-            rows = cur.fetchall()
 
+            rows = cur.fetchall()
             updates: list[tuple] = []
+
             for row in rows:
                 job_source = (row["source"] or "").lower()
+
+                # Không thay đổi job thuộc nguồn crawl thất bại.
                 if job_source in failed_sources:
                     counts["unchanged"] += 1
                     continue
@@ -191,19 +233,29 @@ def refresh_job_lifecycle(
                     posted_date=parse_datetime(row["posted_date"]),
                     created_at=parse_datetime(row["created_at"]),
                     now=now,
+                    missing_grace_days=missing_grace_days,
+                    expire_after_days=expire_after_days,
                 )
 
                 if new_status == row["status"]:
                     counts["unchanged"] += 1
                     continue
 
-                updates.append((new_status, now_iso, row["id"]))
-                counts[new_status] = counts.get(new_status, 0) + 1
+                updates.append(
+                    (new_status, now_iso, row["id"])
+                )
+
+                counts[new_status] += 1
 
             if updates:
                 execute_batch(
                     cur,
-                    "UPDATE jobs SET status = %s, updated_at = %s WHERE id = %s;",
+                    """
+                    UPDATE jobs
+                    SET status = %s,
+                        updated_at = %s
+                    WHERE id = %s;
+                    """,
                     updates,
                 )
 

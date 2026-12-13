@@ -61,8 +61,8 @@ class SemanticChunker:
         window: int = 1,
     ):
         if embed_fn is None:
-            from src.services.embeddings.embedding_model import model
-            self.embed_fn = lambda texts: model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+            from src.services.embeddings.embedding_model import encode_texts
+            self.embed_fn = encode_texts
         else:
             self.embed_fn = embed_fn
 

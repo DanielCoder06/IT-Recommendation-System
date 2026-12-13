@@ -23,11 +23,15 @@ def save_job_chunks(
     description_hash: str,
     model_name: str = settings.MODEL_NAME,
 ) -> None:
-    """Ghi chunks + embeddings. Xoá chunks cũ của job_id trước."""
-    if not chunks:
-        return
+    """Thay thế toàn bộ chunks cũ bằng chunks mới."""
+
+    if len(chunks) != len(embeddings):
+        raise ValueError(
+            "Số lượng chunks và embeddings không khớp."
+        )
 
     rows_to_insert = []
+
     for idx, (chunk_data, emb) in enumerate(zip(chunks, embeddings)):
         rows_to_insert.append((
             job_id,
@@ -41,49 +45,34 @@ def save_job_chunks(
 
     with get_db_context() as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM job_chunks WHERE job_id = %s;", (job_id,))
+            # Xóa dữ liệu cũ trước khi thay thế
+            cur.execute(
+                "DELETE FROM job_chunks WHERE job_id = %s;",
+                (job_id,),
+            )
+
+            # Không có chunk mới thì chỉ thực hiện xóa
+            if not rows_to_insert:
+                return
+
             execute_values(
                 cur,
                 """
-                INSERT INTO job_chunks
-                    (job_id, chunk_index, category, text, embedding, model_name, description_hash)
+                INSERT INTO job_chunks (
+                    job_id,
+                    chunk_index,
+                    category,
+                    text,
+                    embedding,
+                    model_name,
+                    description_hash
+                )
                 VALUES %s
                 """,
                 rows_to_insert,
                 template="(%s, %s, %s, %s, %s::vector, %s, %s)",
             )
-
-
-def get_job_chunks(
-    job_id: int,
-    categories: tuple[str, ...] = ("REQUIREMENT", "RESPONSIBILITY"),
-) -> list[dict]:
-    conn = get_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT chunk_index, category, text, embedding, description_hash
-                FROM job_chunks
-                WHERE job_id = %s AND category = ANY(%s)
-                ORDER BY chunk_index ASC;
-                """,
-                (job_id, list(categories)),
-            )
-            result = []
-            for r in cur.fetchall():
-                emb = r["embedding"].to_numpy()  # ← Vector → np.ndarray
-                result.append({
-                    "chunk_index": r["chunk_index"],
-                    "category": r["category"],
-                    "text": r["text"],
-                    "embedding": emb,
-                    "description_hash": r["description_hash"],
-                })
-            return result
-    finally:
-        release_connection(conn)
-
+            
 
 def get_chunks_for_jobs(
     job_ids: list[int],
@@ -97,7 +86,7 @@ def get_chunks_for_jobs(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT job_id, chunk_index, category, text, embedding
+                SELECT job_id, chunk_index, category, text, embedding, description_hash
                 FROM job_chunks
                 WHERE job_id = ANY(%s) AND category = ANY(%s)
                 ORDER BY job_id, chunk_index ASC;
@@ -110,7 +99,8 @@ def get_chunks_for_jobs(
                     "chunk_index": r["chunk_index"],
                     "category": r["category"],
                     "text": r["text"],
-                    "embedding": r["embedding"].to_numpy(),  # ←
+                    "embedding": r["embedding"].to_numpy(),
+                    "description_hash": r["description_hash"],
                 })
             return grouped
     finally:

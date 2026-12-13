@@ -1,5 +1,7 @@
 import numpy as np
 from src.services.processing.jd_parser import TextUnit, split_jd_units
+from src.config import settings
+from src.services.embeddings.embedding_model import encode_texts
 
 def _split_oversized_unit(unit: TextUnit, max_words: int) -> list[TextUnit]:
     words = unit.text.split()
@@ -8,34 +10,67 @@ def _split_oversized_unit(unit: TextUnit, max_words: int) -> list[TextUnit]:
         for start in range(0, len(words), max_words)
     ]
 
-def _semantic_distances(units: list[TextUnit], model) -> np.ndarray:
+def _semantic_distances(
+    units: list[TextUnit],
+    model=None,
+) -> np.ndarray:
+
     if len(units) < 2:
         return np.empty(0, dtype=float)
-        
-    distances = np.full(len(units) - 1, np.nan, dtype=float)
-    content_indices = [index for index, unit in enumerate(units) if not unit.is_heading]
+
+    distances = np.full(
+        len(units) - 1,
+        np.nan,
+        dtype=float,
+    )
+
+    content_indices = [
+        index
+        for index, unit in enumerate(units)
+        if not unit.is_heading
+    ]
 
     if len(content_indices) < 2:
         return distances
 
-    embeddings = model.encode([units[index].text for index in content_indices], normalize_embeddings=True, show_progress_bar=False)
-    embeddings = np.asarray(embeddings, dtype=float)
+    texts = [
+        units[index].text
+        for index in content_indices
+    ]
+
+    # Model injection chỉ dành cho trường hợp kiểm thử.
+    if model is not None:
+        embeddings = model.encode(
+            texts,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        embeddings = np.asarray(embeddings, dtype=float)
+    else:
+        embeddings = encode_texts(texts)
 
     for position in range(len(content_indices) - 1):
         left = content_indices[position]
         right = content_indices[position + 1]
+
         if right != left + 1:
             continue
-        distances[left] = 1.0 - float(np.dot(embeddings[position], embeddings[position + 1]))
+
+        distances[left] = 1.0 - float(
+            np.dot(
+                embeddings[position],
+                embeddings[position + 1],
+            )
+        )
 
     return distances
 
 def chunk_jd_text(
     text: str,
-    max_words: int = 120,
+    max_words: int = settings.JD_WORDS_PER_CHUNK,
     overlap_units: int = 0,
-    breakpoint_percentile: float = 75.0,
-    min_distance: float = 0.15,
+    breakpoint_percentile: float = settings.BREAKPOINT_PERCENTILE,
+    min_distance: float = settings.MIN_DISTANCE,
     model=None,
 ) -> list[dict]:
     """Hybrid chunking cho Job Description trả về dict chứa text và category."""
@@ -55,10 +90,6 @@ def chunk_jd_text(
         else:
             expanded_units.extend(_split_oversized_unit(unit, max_words))
     units = expanded_units
-
-    if model is None:
-        from src.services.embeddings.embedding_model import model as embedding_model
-        model = embedding_model
 
     distances = _semantic_distances(units, model)
     valid_distances = distances[np.isfinite(distances)]

@@ -4,8 +4,11 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
 from src.services.matching.matching_service import recommend_jobs_for_cv, CVContentError
+from src.models.repositories.connection import init_database
 
 def main(pdf_path: str):
+    init_database()
+
     print(">>> Đang phân tích CV: ")
     try:
         results = recommend_jobs_for_cv(pdf_path, exclude_senior=True, top_k=10, return_details=True)

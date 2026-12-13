@@ -8,13 +8,13 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5434
+    POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "it-recommend-system"
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     TOP_K: int = 10
     JD_WORDS_PER_CHUNK: int = 120
-    SCORE_TOP_K_REQS: int = 3
+    SCORE_TOP_K_CORE_CHUNKS: int = 3
     MATCH_RECENCY_DAYS: int = 21
     RECENCY_SCORE_FLOOR: float = 0.7
 

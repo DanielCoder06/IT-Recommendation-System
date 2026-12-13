@@ -1,27 +1,22 @@
-# Environment 
-.env
-
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-
-# Virtual env
 .venv/
 venv/
+__pycache__/
+*.py[cod]
 
-# IDE
+.env
+.env.*
+
+.git/
+.gitignore
+
 .vscode/
 .idea/
 
-# Logs / temp
+.pytest_cache/
+.mypy_cache/
+
 *.log
 *.tmp
 
-# OS
-.DS_Store
-Thumbs.db
-
-# Thư mục chứa file test cá nhân
 data/CV-test/
 docs/
