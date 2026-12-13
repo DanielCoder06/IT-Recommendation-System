@@ -5,7 +5,11 @@ import logging
 
 from src.models.repositories.job_repository import get_matchable_jobs
 from src.config import settings
-from src.services.matching.chunk_job_scorer import calculate_job_score
+from src.services.matching.chunk_job_scorer import (
+    calculate_job_score,
+    compute_evidence_summary,
+    match_jd_cv_chunks,
+)
 from src.services.embeddings.embedding_model import encode_texts
 from src.services.matching.chunk_indexer import get_jd_embeddings_for_jobs
 from src.services.processing.cv_chunker import MATCHING_SECTIONS, structure_chunk
@@ -100,13 +104,14 @@ def recommend_jobs_for_cv(
         # Tính similarity: (M_jd, N_cv)
         sim_matrix = np.dot(jd_embs, cv_embeddings.T)
 
-        # Với mỗi JD chunk, lấy similarity lớn nhất (CV chunk phù hợp nhất)
-        best_indices = np.argmax(sim_matrix, axis=1)
-        best_similarities = np.max(sim_matrix, axis=1)
+        # Independent Best-Match Chunk Matching
+        assigned_similarities, matched_pairs = match_jd_cv_chunks(
+            jd_chunks=jd_chunks,
+            cv_chunks_text=cv_chunks_text,
+            sim_matrix=sim_matrix,
+        )
 
-        chunk_matches = [{"similarity": float(sim)} for sim in best_similarities]
-
-        score = calculate_job_score(chunk_matches, top_k=settings.SCORE_TOP_K_CORE_CHUNKS)
+        score = calculate_job_score(assigned_similarities)
         
         # Tính tuổi job và áp dụng hệ số giảm điểm
         age_days = job_age_days(
@@ -115,11 +120,7 @@ def recommend_jobs_for_cv(
             now,
         )
 
-        ranked_score = score["job_score"] * recency_multiplier(
-            age_days,
-            recency_days=settings.MATCH_RECENCY_DAYS,
-            floor=settings.RECENCY_SCORE_FLOOR,
-        )
+        ranked_score = score["job_score"]
 
         job_result = {
             "id": job.get("id"),
@@ -132,15 +133,12 @@ def recommend_jobs_for_cv(
         }
 
         if return_details:
-            details = []
-            for i, cv_idx in enumerate(best_indices):
-                details.append({
-                    "jd_text": jd_chunks[i]["text"],
-                    "cv_text": cv_chunks_text[cv_idx],
-                    "similarity": float(best_similarities[i])
-                })
-            details.sort(key=lambda x: x["similarity"], reverse=True)
-            job_result["_details"] = details
+            job_result["_details"] = matched_pairs
+            job_result["_evidence"] = compute_evidence_summary(
+                assigned_similarities=assigned_similarities,
+                jd_chunks=jd_chunks,
+                matched_pairs=matched_pairs,
+            )
 
         results.append(job_result)
 

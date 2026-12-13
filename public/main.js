@@ -211,29 +211,38 @@ document.addEventListener("DOMContentLoaded", () => {
           let buttonHtml = "";
 
           if (job._details && job._details.length > 0) {
-            const topMatches = job._details.slice(0, 3);
+            const ev = job._evidence || null;
+            const overallScorePct = ev
+              ? (Number(ev.overall_score || 0) * 100).toFixed(2)
+              : (
+                  (job._details.reduce((acc, m) => acc + Number(m.similarity || 0), 0) /
+                    job._details.length) *
+                  100
+                ).toFixed(2);
 
-            const matchesContent = topMatches
-              .map((match) => {
+            const lowEvidenceHtml =
+              ev && ev.evidence_status === "SINGLE_CHUNK_LOW_EVIDENCE"
+                ? `<div class="evidence-warning"><strong>LOW EVIDENCE:</strong> JD chỉ có một chunk hợp lệ. Điểm Matching hiện tại chỉ phản ánh nội dung này, chưa đủ bằng chứng để đánh giá toàn bộ yêu cầu tuyển dụng.</div>`
+                : "";
+
+            const sortedDetails = [...job._details].sort(
+              (a, b) => Number(b.similarity || 0) - Number(a.similarity || 0),
+            );
+
+            const matchesRows = sortedDetails
+              .map((match, pairIndex) => {
                 const similarity = Number(match.similarity || 0);
+                const category = String(match.category || "").toUpperCase();
+                const categoryClass =
+                  category === "REQUIREMENT"
+                    ? "category-requirement"
+                    : category === "RESPONSIBILITY"
+                      ? "category-responsibility"
+                      : "category-default";
+                const jdIdx = match.jd_index !== undefined ? match.jd_index : pairIndex;
+                const cvIdx = match.cv_index !== undefined ? match.cv_index : "-";
 
-                return `
-                  <div class="match-item">
-                    <span class="match-score">
-                      Độ tương đồng: ${(similarity * 100).toFixed(1)}%
-                    </span>
-
-                    <p>
-                      <strong>[Yêu cầu công việc]</strong>
-                      ${escapeHtml(match.jd_text)}
-                    </p>
-
-                    <p>
-                      <strong>[Bạn đã đáp ứng]</strong>
-                      ${escapeHtml(match.cv_text)}
-                    </p>
-                  </div>
-                `;
+                return `<tr><td class="col-stt">#${escapeHtml(jdIdx)}</td><td class="col-category"><span class="category-badge ${categoryClass}">${escapeHtml(category || "N/A")}</span></td><td class="col-similarity"><span class="match-score">${(similarity * 100).toFixed(2)}%</span></td><td class="chunk-cell">${escapeHtml(match.jd_text)}</td><td class="chunk-cell">${escapeHtml(match.cv_text)}</td><td class="col-stt">#${escapeHtml(cvIdx)}</td></tr>`;
               })
               .join("");
 
@@ -243,8 +252,29 @@ document.addEventListener("DOMContentLoaded", () => {
                 id="details-wrapper-${index}"
               >
                 <div class="matching-details">
-                  <h4>Chi tiết Matching:</h4>
-                  ${matchesContent}
+                  <div class="overall-score-header">
+                    <span>Overall Matching Score:</span>
+                    <strong class="overall-score-value">${overallScorePct}%</strong>
+                  </div>
+                  ${lowEvidenceHtml}
+                  <h4>Matching Details (${job._details.length} cặp):</h4>
+                  <div class="matching-table-container">
+                    <table class="matching-table">
+                      <thead>
+                        <tr>
+                          <th>JD</th>
+                          <th>Category</th>
+                          <th>Similarity</th>
+                          <th>JD Chunk</th>
+                          <th>Best Matched CV Chunk</th>
+                          <th>CV</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${matchesRows}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             `;

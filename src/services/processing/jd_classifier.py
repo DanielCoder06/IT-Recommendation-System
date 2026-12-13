@@ -34,7 +34,9 @@ EXACT_KEYWORDS = {
         "skills required", "what you need", "what you need to succeed",
         "minimum qualifications", "basic qualifications",
         "preferred qualifications", "candidate profile",
-        "prerequisites", "tech stack", "competencies", "profile"
+        "prerequisites", "tech stack", "competencies", "profile",
+        "what you'll have", "what you will have","what you need to succeed",
+        "what we're looking for","what we are looking for"
     ],
 
     JDCategory.RESPONSIBILITY: [

@@ -32,7 +32,6 @@ class Settings(BaseSettings):
 
     TOP_K: int = 10
     JD_WORDS_PER_CHUNK: int = 120
-    SCORE_TOP_K_CORE_CHUNKS: int = 3
     MATCH_RECENCY_DAYS: int = 21
     RECENCY_SCORE_FLOOR: float = 0.7
 

@@ -5,9 +5,9 @@ CV - JD Chunk Matching Inspector
 Flow:
 1. Extract CV sections and chunks.
 2. Extract JD sections and chunks.
-3. Match each JD chunk with its best CV chunk.
-4. Calculate Top-K job score.
-5. Display only the Top 3 matched pairs with full content.
+3. Match each JD chunk independently with its best CV chunk.
+4. Calculate Overall Job Score across all JD chunks.
+5. Display all matched pairs with full content.
 
 Run:
     python scripts/compare_cv_jd_chunks.py
@@ -33,16 +33,13 @@ CV_PDF_PATH = (
 )
 
 # ID công việc trong PostgreSQL
-JOB_ID = 28
+JOB_ID = 75
 
 # Chỉ sử dụng hai category cốt lõi của Matching
 JD_CORE_CATEGORIES = {
     "REQUIREMENT",
     "RESPONSIBILITY",
 }
-
-# Số cặp Matching cần hiển thị chi tiết
-TOP_N = 3
 
 
 # ============================================================
@@ -86,6 +83,7 @@ from src.services.embeddings.embedding_model import (
 
 from src.services.matching.chunk_job_scorer import (
     calculate_job_score,
+    match_jd_cv_chunks,
 )
 
 
@@ -112,17 +110,6 @@ def print_content(title, content):
     print(f"\n{title}")
     print("-" * 100)
     print(content if content else "[EMPTY]")
-
-
-def get_score_top_k():
-    """
-    Hỗ trợ cả tên cấu hình cũ và mới.
-    """
-    return getattr(
-        settings,
-        "SCORE_TOP_K_CORE_CHUNKS",
-        getattr(settings, "SCORE_TOP_K_REQS", 3),
-    )
 
 
 # ============================================================
@@ -478,14 +465,13 @@ def match_chunks(
     jd_embeddings,
 ):
     """
-    Giữ nguyên logic Matching hiện tại:
-
-    - Mỗi JD chunk tìm CV chunk có similarity cao nhất.
-    - Sắp xếp tất cả best matches theo similarity.
-    - Chỉ lấy Top 3 để hiển thị chi tiết.
+    Independent Best-Match Chunk Matching:
+    - Mỗi JD chunk độc lập chọn CV chunk có similarity cao nhất.
+    - Một CV chunk có thể được sử dụng cho nhiều JD chunks.
+    - Không áp dụng threshold; toàn bộ JD chunks đều có Best Match.
     """
 
-    print_header("STEP 4 - CHUNK MATCHING")
+    print_header("STEP 4 - INDEPENDENT BEST-MATCH CHUNK MATCHING")
 
     # Matrix: (number of JD chunks, number of CV chunks)
     similarity_matrix = np.dot(
@@ -493,75 +479,42 @@ def match_chunks(
         cv_embeddings.T,
     )
 
-    matches = []
-
-    for jd_index, jd_chunk in enumerate(jd_chunks):
-
-        # Best CV chunk for this JD chunk
-        best_cv_index = int(
-            np.argmax(similarity_matrix[jd_index])
-        )
-
-        best_similarity = float(
-            similarity_matrix[jd_index, best_cv_index]
-        )
-
-        matches.append({
-            "jd_index": jd_index,
-            "cv_index": best_cv_index,
-            "category": jd_chunk["category"],
-            "similarity": best_similarity,
-            "jd_text": jd_chunk["text"],
-            "cv_text": cv_chunks[best_cv_index]["text"],
-            "cv_section": cv_chunks[best_cv_index]["section"],
-        })
-
-    # Highest similarity first
-    matches.sort(
-        key=lambda item: item["similarity"],
-        reverse=True,
+    cv_texts = [chunk["text"] for chunk in cv_chunks]
+    assigned_similarities, matched_pairs = match_jd_cv_chunks(
+        jd_chunks=jd_chunks,
+        cv_chunks_text=cv_texts,
+        sim_matrix=similarity_matrix,
     )
+
+    for pair in matched_pairs:
+        pair["cv_section"] = cv_chunks[pair["cv_index"]]["section"]
 
     print(f"JD Chunks Evaluated : {len(jd_chunks)}")
     print(f"CV Chunks Evaluated : {len(cv_chunks)}")
-    print(f"Matched Pairs       : {len(matches)}")
-    print(f"Pairs To Inspect    : {min(TOP_N, len(matches))}")
+    print(f"Matched Pairs       : {len(matched_pairs)}")
 
-    return matches
+    return assigned_similarities, matched_pairs
 
 
 # ============================================================
 # 9. CALCULATE SCORE
 # ============================================================
 
-def calculate_score(matches):
+def calculate_score(assigned_similarities):
 
     print_header("STEP 5 - MATCHING SCORE")
 
-    if not matches:
+    if not assigned_similarities:
         raise ValueError(
-            "Không có cặp Matching nào để tính điểm."
+            "Không có JD chunk nào để tính điểm."
         )
 
-    top_k = get_score_top_k()
-
-    # Same scoring logic as matching_service.py
-    score_result = calculate_job_score(
-        matches=[
-            {
-                "similarity": match["similarity"]
-            }
-            for match in matches
-        ],
-        top_k=top_k,
-    )
+    score_result = calculate_job_score(assigned_similarities)
 
     score = score_result["job_score"]
-    quality = score_result["quality"]
 
     print(f"Job ID              : {JOB_ID}")
-    print(f"Total JD Chunks     : {len(matches)}")
-    print(f"Configured Score K  : {top_k}")
+    print(f"Total JD Chunks     : {len(assigned_similarities)}")
 
     print_separator("-")
 
@@ -570,42 +523,34 @@ def calculate_score(matches):
         f"{score:.6f} ({score * 100:.2f}%)"
     )
 
-    print(
-        f"AVERAGE ALL CHUNKS  : "
-        f"{quality:.6f} ({quality * 100:.2f}%)"
-    )
-
     print_separator("-")
 
     print(
-        "Công thức: Trung bình similarity của "
-        f"{min(len(matches), top_k)} JD chunks cao nhất."
+        "Công thức: Sum(Best Similarities) / Total JD Chunks."
     )
 
     return score_result
 
 
 # ============================================================
-# 10. DISPLAY TOP 3 FULL MATCH DETAILS
+# 10. DISPLAY ALL MATCH DETAILS
 # ============================================================
 
-def display_top_matches(matches):
+def display_all_matches(matches):
 
-    print_header(f"STEP 6 - TOP {TOP_N} MATCH DETAILS")
+    print_header(f"STEP 6 - ALL MATCH DETAILS ({len(matches)} PAIRS)")
 
-    top_matches = matches[:TOP_N]
-
-    if not top_matches:
+    if not matches:
         print("Không có Matching details.")
         return
 
-    for rank, match in enumerate(top_matches, start=1):
+    for rank, match in enumerate(matches, start=1):
 
         print()
         print_separator("-")
 
         print(
-            f"TOP MATCH #{rank} "
+            f"MATCH #{rank} "
             f"| SIMILARITY: {match['similarity']:.6f} "
             f"({match['similarity'] * 100:.2f}%)"
         )
@@ -667,7 +612,7 @@ def main():
     )
 
     # STEP 4: Match
-    matches = match_chunks(
+    assigned_similarities, matches = match_chunks(
         cv_chunks,
         jd_chunks,
         cv_embeddings,
@@ -675,10 +620,10 @@ def main():
     )
 
     # STEP 5: Score first
-    calculate_score(matches)
+    calculate_score(assigned_similarities)
 
-    # STEP 6: Show details after score
-    display_top_matches(matches)
+    # STEP 6: Show all details after score
+    display_all_matches(matches)
 
     print_header("COMPLETED")
 
