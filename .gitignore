@@ -17,6 +17,8 @@ __pycache__/
 
 *.log
 *.tmp
+*.zip
 
 data/CV-test/
+data/eval/
 docs/
